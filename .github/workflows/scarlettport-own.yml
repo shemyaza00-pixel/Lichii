@@ -1,0 +1,126 @@
+name: ScarlettPort independent Windows build
+on:
+  push:
+    branches: [scarlettport-own-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Retrieve exact reviewed source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://codeload.github.com/ZigZagBoi1/ScarlettPort/zip/2c8e88aa67438d215846295c3e01b011b982d021' -OutFile source.zip
+      - name: Verify all source files and disable updater
+        shell: python
+        run: |
+          import zipfile, hashlib, pathlib, difflib
+          with zipfile.ZipFile('source.zip') as z:
+              files = {i.filename.split('/',1)[1]:z.read(i) for i in z.infolist() if not i.is_dir()}
+          h = hashlib.sha256()
+          for k,v in sorted(files.items()):
+              h.update((hashlib.sha256(v).hexdigest()+'  '+k+'\n').encode())
+          assert len(files)==577 and h.hexdigest()=='34aa0f35d89aa3ba52e9d75116b67f354c12d1f27c557aa211ec138dd8483119', 'Source does not match reviewed archive'
+          path = 'launcher/src/update.rs'
+          original = files[path].decode()
+          replacement = """//! Local rebuild: updates and rollback deliberately disabled.
+          //! No network request, download, staging or executable replacement is performed.
+          use std::path::{Path, PathBuf};
+          const DISABLED: &str = "Self-built version: updates are disabled; rebuild from reviewed source.";
+          #[derive(Clone, Debug, PartialEq)]
+          pub struct Release {
+              pub version: String,
+              pub zip_name: String,
+              pub zip_url: String,
+              pub sums_url: String,
+              pub page: String,
+          }
+          pub fn base_dir() -> Option<PathBuf> {
+              std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+          }
+          pub fn check() -> Result<Option<Release>, String> { Err(DISABLED.into()) }
+          pub fn download(_: &Release, _: &dyn Fn(u64, u64)) -> Result<(), String> { Err(DISABLED.into()) }
+          pub fn staged() -> Option<String> { None }
+          pub fn apply_pending() -> Option<PathBuf> { None }
+          pub fn request_rollback() -> Result<(), String> { Err(DISABLED.into()) }
+          pub fn has_previous() -> bool { false }
+          """
+          files[path] = replacement.encode()
+          files['LOCAL-BUILD-update.diff'] = ''.join(difflib.unified_diff(original.splitlines(True), replacement.splitlines(True), fromfile='original/'+path, tofile='modified/'+path)).encode()
+          root = pathlib.Path('reviewed')
+          for k,v in files.items():
+              p = root / k
+              assert p.resolve().is_relative_to(root.resolve())
+              p.parent.mkdir(parents=True,exist_ok=True)
+              p.write_bytes(v)
+          print('Verified all 577 original files. Only updater source replaced.')
+          with zipfile.ZipFile('ScarlettPort-reviewed-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for k,v in files.items():
+                  z.writestr('ScarlettPort/'+k,v)
+      - name: Compile launcher and runtime from verified source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolchain = '1.98.1-x86_64-pc-windows-msvc'
+          $target = 'x86_64-pc-windows-msvc'
+          $root = (Resolve-Path reviewed).Path
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'fresh-cargo'
+          $env:CARGO_INCREMENTAL = '0'
+          $env:RUSTFLAGS = ''
+          $env:CARGO_ENCODED_RUSTFLAGS = ''
+          function checked([string]$program, [string[]]$arguments) {
+              & $program @arguments
+              if ($LASTEXITCODE -ne 0) { throw "$program failed: $LASTEXITCODE" }
+          }
+          checked 'rustup' @('toolchain','install',$toolchain,'--profile','minimal')
+          Push-Location "$root/launcher"
+          try {
+              checked 'rustup' @('run',$toolchain,'cargo','fetch','--locked','--target',$target)
+              checked 'rustup' @('run',$toolchain,'cargo','build','--release','--locked','--offline','--target',$target)
+          } finally { Pop-Location }
+          Push-Location "$root/engine"
+          try {
+              checked 'rustup' @('run',$toolchain,'cargo','fetch','--locked','--target',$target)
+              checked 'rustup' @('run',$toolchain,'cargo','rustc','--release','-p','scarlett','--bin','scarlett','--features','diagnostics','--locked','--offline','--target',$target,'--','-C','link-arg=/EXPORT:D3D12SDKVersion,DATA','-C','link-arg=/EXPORT:D3D12SDKPath,DATA')
+          } finally { Pop-Location }
+      - name: Verify Microsoft SDK and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.D3D12.1.614.1.nupkg'
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.614.1/microsoft.direct3d.d3d12.1.614.1.nupkg' -OutFile $pkg
+          dotnet nuget verify $pkg --all
+          if ($LASTEXITCODE -ne 0) { throw 'SDK signature verification failed' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $sdk = Join-Path $env:RUNNER_TEMP 'sdk'
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($pkg,$sdk)
+          $p = Join-Path $env:RUNNER_TEMP 'package'
+          $rt = Join-Path $p 'runtime'
+          $d3d = Join-Path $rt 'D3D12'
+          New-Item -ItemType Directory -Path $d3d -Force | Out-Null
+          Copy-Item 'reviewed/launcher/target/x86_64-pc-windows-msvc/release/ScarlettPort.exe' $p
+          Copy-Item 'reviewed/engine/target/x86_64-pc-windows-msvc/release/scarlett.exe' (Join-Path $rt 'ScarlettPort-Runtime.exe')
+          foreach ($dll in @('D3D12Core.dll','d3d12SDKLayers.dll')) {
+              Copy-Item (Join-Path $sdk "build/native/bin/x64/$dll") $d3d
+          }
+          Copy-Item reviewed/LICENSE.md $p
+          Copy-Item reviewed/engine/LICENSE (Join-Path $rt 'LICENSE-runtime.txt')
+          Copy-Item reviewed/engine/UPSTREAM.md $rt
+          Copy-Item reviewed/CREDITS.md $rt
+          Copy-Item reviewed/LOCAL-BUILD-update.diff $p
+          'Independent build from reviewed commit 2c8e88aa67438d215846295c3e01b011b982d021; updater disabled. No original release EXEs used. Not certified safe. Keep antivirus active and test in isolation.' | Set-Content (Join-Path $p 'BUILD-INFO.txt')
+          Get-ChildItem $p -Recurse -File | Sort-Object FullName | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($p.Length+1).Replace('\','/') } | Set-Content (Join-Path $p 'SHA256SUMS.txt')
+          Compress-Archive -Path "$p/*" -DestinationPath ScarlettPort-own-win64.zip
+          Get-FileHash ScarlettPort-own-win64.zip, ScarlettPort-reviewed-source.zip -Algorithm SHA256 | Format-List | Out-File SHA256SUMS.txt
+      - name: Upload independently built package and corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ScarlettPort-own-win64
+          path: |
+            ScarlettPort-own-win64.zip
+            ScarlettPort-reviewed-source.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
