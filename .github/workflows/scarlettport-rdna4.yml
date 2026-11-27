@@ -1,7 +1,7 @@
-name: ScarlettPort independent Windows build
+name: ScarlettPort RDNA4 independent Windows build
 on:
   push:
-    branches: [scarlettport-own-build]
+    branches: [scarlettport-rdna4]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,6 +10,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
       - name: Retrieve exact reviewed source
         shell: pwsh
         run: |
@@ -50,14 +54,16 @@ jobs:
           """
           files[path] = replacement.encode()
           files['LOCAL-BUILD-update.diff'] = ''.join(difflib.unified_diff(original.splitlines(True), replacement.splitlines(True), fromfile='original/'+path, tofile='modified/'+path)).encode()
+          exec(compile(pathlib.Path('rdna4-patch.py').read_text(encoding='utf-8'), 'rdna4-patch.py', 'exec'))
+          files['LOCAL-BUILD-rdna4.md'] = pathlib.Path('rdna4-plan.md').read_bytes()
           root = pathlib.Path('reviewed')
           for k,v in files.items():
               p = root / k
               assert p.resolve().is_relative_to(root.resolve())
               p.parent.mkdir(parents=True,exist_ok=True)
               p.write_bytes(v)
-          print('Verified all 577 original files. Only updater source replaced.')
-          with zipfile.ZipFile('ScarlettPort-reviewed-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+          print('Verified all 577 original files. Updater disabled; RDNA4 patch applied.')
+          with zipfile.ZipFile('ScarlettPort-RDNA4-source.zip','w',zipfile.ZIP_DEFLATED) as z:
               for k,v in files.items():
                   z.writestr('ScarlettPort/'+k,v)
       - name: Compile launcher and runtime from verified source
@@ -79,11 +85,13 @@ jobs:
           Push-Location "$root/launcher"
           try {
               checked 'rustup' @('run',$toolchain,'cargo','fetch','--locked','--target',$target)
+              checked 'rustup' @('run',$toolchain,'cargo','test','--release','--locked','--offline','--target',$target,'--bin','ScarlettPort','rdna4_')
               checked 'rustup' @('run',$toolchain,'cargo','build','--release','--locked','--offline','--target',$target)
           } finally { Pop-Location }
           Push-Location "$root/engine"
           try {
               checked 'rustup' @('run',$toolchain,'cargo','fetch','--locked','--target',$target)
+              checked 'rustup' @('run',$toolchain,'cargo','test','--release','--locked','--offline','--target',$target,'-p','scarlett-hle','--lib','rdna4_')
               checked 'rustup' @('run',$toolchain,'cargo','rustc','--release','-p','scarlett','--bin','scarlett','--features','diagnostics','--locked','--offline','--target',$target,'--','-C','link-arg=/EXPORT:D3D12SDKVersion,DATA','-C','link-arg=/EXPORT:D3D12SDKPath,DATA')
           } finally { Pop-Location }
       - name: Verify Microsoft SDK and package
@@ -111,16 +119,18 @@ jobs:
           Copy-Item reviewed/engine/UPSTREAM.md $rt
           Copy-Item reviewed/CREDITS.md $rt
           Copy-Item reviewed/LOCAL-BUILD-update.diff $p
-          'Independent build from reviewed commit 2c8e88aa67438d215846295c3e01b011b982d021; updater disabled. No original release EXEs used. Not certified safe. Keep antivirus active and test in isolation.' | Set-Content (Join-Path $p 'BUILD-INFO.txt')
+          Copy-Item reviewed/LOCAL-BUILD-rdna4.diff $p
+          Copy-Item reviewed/LOCAL-BUILD-rdna4.md $p
+          'Independent build from reviewed commit 2c8e88aa67438d215846295c3e01b011b982d021; updater disabled; RDNA4 profile and segmented sections. No original release EXEs used. Not certified safe. Keep antivirus active and test in isolation.' | Set-Content (Join-Path $p 'BUILD-INFO.txt')
           Get-ChildItem $p -Recurse -File | Sort-Object FullName | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($p.Length+1).Replace('\','/') } | Set-Content (Join-Path $p 'SHA256SUMS.txt')
-          Compress-Archive -Path "$p/*" -DestinationPath ScarlettPort-own-win64.zip
-          Get-FileHash ScarlettPort-own-win64.zip, ScarlettPort-reviewed-source.zip -Algorithm SHA256 | Format-List | Out-File SHA256SUMS.txt
+          Compress-Archive -Path "$p/*" -DestinationPath ScarlettPort-RDNA4-win64.zip
+          Get-FileHash ScarlettPort-RDNA4-win64.zip, ScarlettPort-RDNA4-source.zip -Algorithm SHA256 | Format-List | Out-File SHA256SUMS.txt
       - name: Upload independently built package and corresponding source
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ScarlettPort-own-win64
+          name: ScarlettPort-RDNA4-win64
           path: |
-            ScarlettPort-own-win64.zip
-            ScarlettPort-reviewed-source.zip
+            ScarlettPort-RDNA4-win64.zip
+            ScarlettPort-RDNA4-source.zip
             SHA256SUMS.txt
           if-no-files-found: error
