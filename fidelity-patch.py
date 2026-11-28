@@ -14,7 +14,7 @@ def edit(path, changes):
 edit('engine/crates/scarlett-shader/src/emit/wave.rs',[
 ('fn simulate(insts: &[Inst], wave: u32, saved: Value) -> Left {',
 '''// Inline float literals have a different representation in half precision.
-fn wave_inline_constant(name: &str, c: u16) -> Option<u32> {
+fn wave_inline_constant(name: &str, c: u8) -> Option<u32> {
     if name == "v_add_f16" && (240..=248).contains(&c) {
         return Some([0x3800,0xB800,0x3C00,0xBC00,0x4000,0xC000,0x4400,0xC400,0x3118][usize::from(c-240)]);
     }
@@ -29,7 +29,7 @@ fn simulate(insts: &[Inst], wave: u32, saved: Value) -> Left {'''),
     fn fidelity_f16_inline_values() {
         assert_eq!(wave_inline_constant("v_add_f16", 128), Some(0));
         for (i, expected) in [0x3800,0xB800,0x3C00,0xBC00,0x4000,0xC000,0x4400,0xC400,0x3118].into_iter().enumerate() {
-            assert_eq!(wave_inline_constant("v_add_f16", 240+i as u16), Some(expected));
+            assert_eq!(wave_inline_constant("v_add_f16", 240+i as u8), Some(expected));
             assert!(!Op::AddH.identity(expected));
         }
         assert_eq!(wave_inline_constant("v_add_f32", 240), crate::resource::inline(240));
