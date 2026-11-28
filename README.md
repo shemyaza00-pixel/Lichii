@@ -1,2 +1,2 @@
-# Independent ScarlettPort Fidelity build
-See [technical plan and ten-source review](fidelity-plan.md) and [exact patch](fidelity-patch.py). Previous branches unchanged.
+# Native Fidelity
+Architecture review before implementation. See [PLAN.md](PLAN.md). No existing Lichii or ScarlettPort branches changed.
