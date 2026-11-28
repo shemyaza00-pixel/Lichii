@@ -1,2 +1,2 @@
 # Native Fidelity
-Pinned independent candidate based on fxceless/victory-fork. [Architecture review](PLAN.md), [exact source changes](patches.json), [application verifier](apply.py). No game assets.
+Independent Windows candidate. [Plan](PLAN.md) · [post-implementation review](POST-REVIEW.md) · [patch](patches.json). No game content. Build from source; no hardware/game validation yet.

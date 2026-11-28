@@ -1,0 +1,107 @@
+name: Native Fidelity Windows candidate
+on:
+  push:
+    branches: [victory-native-fidelity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve and verify pinned upstream source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = '2eade68cade9b2f8cd2511cc97328e83f58508c3'
+          function checked([string]$program, [string[]]$arguments) {
+              & $program @arguments
+              if ($LASTEXITCODE -ne 0) { throw "$program failed: $LASTEXITCODE" }
+          }
+          checked 'git' @('init','source')
+          checked 'git' @('-C','source','config','core.autocrlf','false')
+          checked 'git' @('-C','source','remote','add','origin','https://github.com/fxceless/victory-fork.git')
+          checked 'git' @('-C','source','fetch','--no-tags','--depth=1','origin',$sha)
+          checked 'git' @('-C','source','checkout','--detach','FETCH_HEAD')
+          if ((git -C source rev-parse HEAD).Trim() -ne $sha) { throw 'Wrong source revision' }
+          checked 'python' @('apply.py','source')
+          checked 'git' @('-C','source','diff','--check')
+      - name: Verify locked dependencies and archive corresponding source
+        shell: python
+        run: |
+          import pathlib,tomllib,subprocess,zipfile
+          root=pathlib.Path('source')
+          lock=tomllib.loads((root/'Cargo.lock').read_text(encoding='utf-8'))
+          external=[p for p in lock['package'] if 'source' in p]
+          assert len(external)==89, len(external)
+          for p in external:
+              assert p['source']=='registry+https://github.com/rust-lang/crates.io-index'
+              assert len(p['checksum'])==64
+          with zipfile.ZipFile('VictoryNativeFidelity-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for name in subprocess.check_output(['git','-C','source','ls-files','-z']).decode().split('\0'):
+                  if not name: continue
+                  p=root/name
+                  assert p.is_file() and p.resolve().is_relative_to(root.resolve())
+                  z.write(p,'source/'+name)
+              for name in ['PLAN.md','POST-REVIEW.md','patches.json','apply.py','native-fidelity.diff']:
+                  z.write(name,'integration/'+name)
+          print('Verified 89 locked registry dependencies; corresponding source archived')
+      - name: Compile and run targeted regression tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolchain = '1.98.1-x86_64-pc-windows-msvc'
+          $target = 'x86_64-pc-windows-msvc'
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'fresh-cargo'
+          $env:CARGO_INCREMENTAL = '0'
+          $env:RUSTFLAGS = ''
+          $env:CARGO_ENCODED_RUSTFLAGS = ''
+          function checked([string]$program, [string[]]$arguments) {
+              & $program @arguments
+              if ($LASTEXITCODE -ne 0) { throw "$program failed: $LASTEXITCODE" }
+          }
+          function cargoTest([string[]]$arguments, [string]$test) {
+              $output = & rustup run $toolchain cargo test --release --locked --offline --target $target @arguments $test -- --test-threads=1 2>&1
+              $code = $LASTEXITCODE
+              $output | Write-Host
+              if ($code -ne 0 -or -not (($output | Out-String) -match '1 passed; 0 failed')) { throw "Test did not pass: $test" }
+          }
+          checked 'rustup' @('toolchain','install',$toolchain,'--profile','minimal')
+          Push-Location source
+          try {
+              checked 'rustup' @('run',$toolchain,'cargo','fetch','--locked','--target',$target)
+              cargoTest @('-p','victory-pipeline','--lib') 'native_fidelity_cache_accepts_only_identical_concurrent_entry'
+              cargoTest @('-p','victory-shader','--features','host','--lib') 'native_fidelity_computed_descriptor_lowers'
+              cargoTest @('-p','victory-gpu','--lib') 'native_fidelity_address_metadata_bounds_and_clear'
+              cargoTest @('-p','victory','--bin','victory','--features','diagnostics') 'native_fidelity_no_deliberate_effect_omission'
+              checked 'rustup' @('run',$toolchain,'cargo','build','--release','--locked','--offline','--target',$target,'-p','victory','--features','diagnostics')
+          } finally { Pop-Location }
+      - name: Package runnable files only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Join-Path $env:RUNNER_TEMP 'package'
+          New-Item -ItemType Directory -Path "$p/licenses" -Force | Out-Null
+          Copy-Item source/target/x86_64-pc-windows-msvc/release/victory.exe "$p/victory.exe"
+          Copy-Item source/LICENSE "$p/licenses/LICENSE"
+          & "$p/victory.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw 'CLI smoke test failed' }
+          Get-FileHash "$p/victory.exe" -Algorithm SHA256 | Format-List | Out-File SHA256SUMS.txt
+      - name: Upload executable package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: VictoryNativeFidelity-win64
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+      - name: Upload corresponding source and review separately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: VictoryNativeFidelity-source
+          path: |
+            VictoryNativeFidelity-source.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
