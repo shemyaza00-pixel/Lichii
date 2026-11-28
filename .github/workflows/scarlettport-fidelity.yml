@@ -115,23 +115,27 @@ jobs:
           foreach ($dll in @('D3D12Core.dll','d3d12SDKLayers.dll')) {
               Copy-Item (Join-Path $sdk "build/native/bin/x64/$dll") $d3d
           }
-          Copy-Item reviewed/LICENSE.md $p
-          Copy-Item reviewed/engine/LICENSE (Join-Path $rt 'LICENSE-runtime.txt')
-          Copy-Item reviewed/engine/UPSTREAM.md $rt
-          Copy-Item reviewed/CREDITS.md $rt
-          Copy-Item reviewed/LOCAL-BUILD-update.diff $p
-          Copy-Item reviewed/LOCAL-BUILD-fidelity.diff $p
-          Copy-Item reviewed/LOCAL-BUILD-fidelity.md $p
-          'Independent build from reviewed commit 2c8e88aa67438d215846295c3e01b011b982d021; updater disabled; Fidelity S/X, shader and cache backports. No original release EXEs used. Not certified safe. Keep antivirus active and test in isolation.' | Set-Content (Join-Path $p 'BUILD-INFO.txt')
-          Get-ChildItem $p -Recurse -File | Sort-Object FullName | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($p.Length+1).Replace('\','/') } | Set-Content (Join-Path $p 'SHA256SUMS.txt')
-          Compress-Archive -Path "$p/*" -DestinationPath ScarlettPort-Fidelity-win64.zip
-          Get-FileHash ScarlettPort-Fidelity-win64.zip, ScarlettPort-Fidelity-source.zip -Algorithm SHA256 | Format-List | Out-File SHA256SUMS.txt
-      - name: Upload independently built package and corresponding source
+          # Keep required license and attribution notices, not audit reports or source.
+          $notices = Join-Path $p 'licenses'
+          New-Item -ItemType Directory -Path $notices -Force | Out-Null
+          Copy-Item reviewed/LICENSE.md (Join-Path $notices 'LICENSE-launcher.md')
+          Copy-Item reviewed/engine/LICENSE (Join-Path $notices 'LICENSE-runtime')
+          Copy-Item reviewed/engine/UPSTREAM.md (Join-Path $notices 'UPSTREAM.md')
+          Copy-Item reviewed/CREDITS.md (Join-Path $notices 'CREDITS.md')
+          $sdkNotice = Join-Path $sdk 'LICENSE.txt'
+          if (Test-Path $sdkNotice) { Copy-Item $sdkNotice (Join-Path $notices 'LICENSE-SDK') }
+          Get-ChildItem $p -Recurse -File | Sort-Object FullName | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($p.Length+1).Replace('\','/') } | Set-Content SHA256SUMS.txt
+      - name: Upload ready-to-run package directly
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ScarlettPort-Fidelity-win64
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+      - name: Upload corresponding source and verification separately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ScarlettPort-Fidelity-source-and-verification
           path: |
-            ScarlettPort-Fidelity-win64.zip
             ScarlettPort-Fidelity-source.zip
             SHA256SUMS.txt
           if-no-files-found: error
