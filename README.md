@@ -1,2 +1,2 @@
 # Native Fidelity
-Architecture review before implementation. See [PLAN.md](PLAN.md). No existing Lichii or ScarlettPort branches changed.
+Pinned independent candidate based on fxceless/victory-fork. [Architecture review](PLAN.md), [exact source changes](patches.json), [application verifier](apply.py). No game assets.

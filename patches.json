@@ -1,0 +1,217 @@
+{
+  "crates/victory-shader/src/emit/lower.rs": {
+    "blob": "c369aa8d143c7f23e79a8a354ec8ffe08ba89bd1",
+    "changes": [
+      {
+        "old": "        let src = Source::Loaded { load: site, first };\n        let h = self.handle(site, &src, false, props)?;\n        let c = self.cur;\n        let i32t = self.s.t.i32;\n        let dims = self.s.m.named_struct(\"dx.types.Dimensions\", vec![i32t; 4]);",
+        "new": "        let src = Source::Loaded { load: site, first };\n        // VIctorious: a separate nonuniform handle for raw-buffer size\n        // queries avoids AMD compiler faults, preserving the raw twin.\n        let h = match &src {\n            Source::Loaded { load, first }\n                if image.is_none() && props.0 & 0xff == 11\n                    && !self.x.res.waterfall.loads.contains(load) =>\n            {\n                let index = self.heap_index(*load, *first, false)?;\n                let (index, bounded) = self.raw_twin(&src, index, false, props);\n                let h = self.s.heap_handle_at(self.cur, index, false, true, props, bounded);\n                self.s.nonuniform_handles -= 1;\n                h\n            }\n            _ => self.handle(site, &src, false, props)?,\n        };\n        let c = self.cur;\n        let i32t = self.s.t.i32;\n        let dims = self.s.m.named_struct(\"dx.types.Dimensions\", vec![i32t; 4]);",
+        "count": 1
+      },
+      {
+        "old": "    /// `lo`, `hi` plus the instruction's byte offset `off`, with the carry.",
+        "new": "    /// Address of a buffer/RT view selected at a computed index.\n    /// Adapted from VIctory-RDNA 027e367a, preserving table-specific binding.\n    fn heap_view_address(&mut self, site: Site) -> Result<Option<(V, V)>, Why> {\n        use super::shader::{SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, VIEW_ADDRESSES};\n        let Some(a) = self.scalar.get(&site).copied() else { return Ok(None); };\n        let Some(rp) = self.x.native.layout.get(a.param) else { return Ok(None); };\n        let srv = match rp.root {\n            RootType::ResourceHeap => SLOT_STRIDES,\n            RootType::Table if a.dynamic.is_some() => SLOT_TABLE_STRIDES,\n            _ => return Ok(None),\n        };\n        if a.offset % 32 != 0 { return Ok(None); }\n        let c = self.cur;\n        let slot = self.heap_index(site, 0, false)?;\n        let last = self.s.m.i32(SLOT_STRIDES_COUNT - 1);\n        let i32t = self.s.t.i32;\n        let slot = self.s.op(c, \"binary.i32\", Attr::ReadNone, i32t, 40, &[slot, last]);\n        self.s.m.tag(slot, Tag::Clamp);\n        let three = self.s.m.i32(3);\n        let byte = self.s.m.bin(c, Bin::Shl, slot, three);\n        let base = self.s.m.i32(VIEW_ADDRESSES);\n        let byte = self.s.m.bin(c, Bin::Add, byte, base);\n        let h = self.s.root_srv_handle(srv);\n        let words = self.raw_dwords(h, byte, 2);\n        Ok(Some((words[0], words[1])))\n    }\n\n    /// `lo`, `hi` plus the instruction's byte offset `off`, with the carry.",
+        "count": 1
+      },
+      {
+        "old": "            if std::env::var_os(\"VICTORY_DESC_WHY\").is_some() {",
+        "new": "            if count <= 4 && let Some((lo, hi)) = self.heap_view_address(site)? {\n                for k in 0..count {\n                    let reg = Reg::S(code + k as u8);\n                    match k {\n                        0 => self.write(inst, reg, lo, None),\n                        1 => self.write(inst, reg, hi, None),\n                        _ => {\n                            if let Some(v) = inst.write(reg) {\n                                self.vals.insert(v, Val::Missing(OTHER));\n                                self.stale.insert(v);\n                            }\n                        }\n                    }\n                }\n                return Ok(());\n            }\n            if std::env::var_os(\"VICTORY_DESC_WHY\").is_some() {",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-shader/src/emit/shader.rs": {
+    "blob": "5ce292d7b67e2383ccdff670295cf6f806179aab",
+    "changes": [
+      {
+        "old": "pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;",
+        "new": "pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;\n/// After the stride words, two address dwords per descriptor slot.\npub const VIEW_ADDRESSES: u32 = SLOT_STRIDES_COUNT * 4;\npub const SLOT_STRIDES_BYTES: u32 = VIEW_ADDRESSES + SLOT_STRIDES_COUNT * 8;",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-shader/src/emit/mod.rs": {
+    "blob": "57c0412ac298e7872adeb32521d0859f0d164d00",
+    "changes": [
+      {
+        "old": "    SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, USER_DATA_SPACE,",
+        "new": "    SLOT_STRIDES_BYTES, SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, VIEW_ADDRESSES, USER_DATA_SPACE,",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-shader/src/emit/intersect_tests.rs": {
+    "blob": "f2eddab68b4280e213517077472aa538261c4754",
+    "changes": [
+      {
+        "old": "#[test]\nfn a_structure_that_returns_triangle_ids_is_refused_by_name()",
+        "new": "#[test]\nfn native_fidelity_computed_descriptor_lowers() {\n    // VIctory-RDNA 027e367a synthetic test, with table-specific root SRV.\n    let words = [\n        0xBE85_0380, 0x8F06_8500, 0xF408_0202, 0x0C00_0000,\n        0xF408_0302, 0xFA00_0020, 0xBF8C_C07F, 0x7E02_0208,\n        0x7E04_0209, 0x342A_0083, 0xE074_1000, 0x8003_0115, 0xBF81_0000,\n    ];\n    let (shader, _) = build_compute_shader(&native(&words)).expect(\"computed address lowers\");\n    assert!(shader.root_srvs.contains(&super::SLOT_TABLE_STRIDES), \"{:?}\", shader.root_srvs);\n    assert!(!shader.user_data.iter().any(|u| u.root == RootType::Other(super::USER_VIEW_ADDRESS)));\n}\n\n#[test]\nfn a_structure_that_returns_triangle_ids_is_refused_by_name()",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-gpu/src/descriptor/host.rs": {
+    "blob": "59d3c55e65d5f9271b17cb697c55a9d8d963bddf",
+    "changes": [
+      {
+        "old": "let bytes = u64::from(victory_shader::emit::SLOT_STRIDES_COUNT) * 4;",
+        "new": "let bytes = u64::from(victory_shader::emit::SLOT_STRIDES_BYTES);",
+        "count": 1
+      },
+      {
+        "old": "self.write_stride(index, 0);",
+        "new": "self.write_stride(index, 0, None);",
+        "count": 5
+      },
+      {
+        "old": "self.write_stride(index, 1);",
+        "new": "self.write_stride(index, 1, None);",
+        "count": 2
+      },
+      {
+        "old": "self.write_stride(index, stride.unwrap_or(0) | kind);",
+        "new": "self.write_stride(index, stride.unwrap_or(0) | kind, view);",
+        "count": 1
+      },
+      {
+        "old": "self.write_stride(index, if kept.is_some() { view_stride_word(view) } else { 0 });",
+        "new": "self.write_stride(index, if kept.is_some() { view_stride_word(view) } else { 0 }, Some(view));",
+        "count": 1
+      },
+      {
+        "old": "self.write_stride(index, made.stride_word);",
+        "new": "self.write_stride(index, made.stride_word, Some(&made.view));",
+        "count": 1
+      },
+      {
+        "old": "fn write_stride(&self, index: u32, word: u32) {",
+        "new": "fn write_stride(&self, index: u32, word: u32, view: Option<&View>) {",
+        "count": 1
+      },
+      {
+        "old": "unsafe { (*data as *mut u32).add(index as usize).write_volatile(word) };",
+        "new": "unsafe { (*data as *mut u32).add(index as usize).write_volatile(word) };\n            write_view_address(*data, index, view);",
+        "count": 1
+      },
+      {
+        "old": "/// The title memory the host slot of buffer view `view` is made on",
+        "new": "/// Guest addresses follow strides; all static/dynamic/null slot writes update them.\nfn write_view_address(data: usize, index: u32, view: Option<&View>) {\n    use victory_shader::emit::{SLOT_STRIDES_COUNT, VIEW_ADDRESSES};\n    if index >= SLOT_STRIDES_COUNT { return; }\n    let address = view.and_then(view_address).unwrap_or(0);\n    let at = (data + VIEW_ADDRESSES as usize) as *mut u32;\n    // SAFETY: the caller owns the slot and the complete table mapping.\n    unsafe {\n        at.add(2 * index as usize).write_volatile(address as u32);\n        at.add(2 * index as usize + 1).write_volatile((address >> 32) as u32);\n    }\n}\n\n/// The title memory the host slot of buffer view `view` is made on",
+        "count": 1
+      },
+      {
+        "old": "    #[test]\n    fn dynamic_slots_populate_and_clear_stride_table()",
+        "new": "    #[test]\n    fn native_fidelity_address_metadata_bounds_and_clear() {\n        use victory_shader::emit::{SLOT_STRIDES_BYTES, SLOT_STRIDES_COUNT, VIEW_ADDRESSES};\n        let mut table = vec![0xdead_beefu32; SLOT_STRIDES_BYTES as usize / 4];\n        let data = table.as_mut_ptr() as usize;\n        const STRUCTURE: u32 = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE.0 as u32;\n        let mut desc = [0u32; 10];\n        (desc[1], desc[4], desc[5]) = (STRUCTURE, 0x1234_5600, 0x42);\n        let view = View::Shader(0, Some(desc));\n        assert_eq!(view_address(&view), Some(0x42_1234_5600));\n        write_view_address(data, 7, Some(&view));\n        write_view_address(data, SLOT_STRIDES_COUNT - 1, Some(&view));\n        write_view_address(data, SLOT_STRIDES_COUNT, Some(&view));\n        let at = VIEW_ADDRESSES as usize / 4;\n        assert_eq!(table[at+14..at+16], [0x1234_5600, 0x42]);\n        assert_eq!(table[table.len()-2..], [0x1234_5600, 0x42]);\n        assert_eq!(table[7], 0xdead_beef);\n        write_view_address(data, 7, None);\n        assert_eq!(table[at+14..at+16], [0, 0]);\n    }\n\n    #[test]\n    fn dynamic_slots_populate_and_clear_stride_table()",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-pipeline/src/cache.rs": {
+    "blob": "9692d2935d7b4a95eac3ed39f22476c39114d8ec",
+    "changes": [
+      {
+        "old": "        let published = written.and_then(|()| std::fs::rename(&tmp, &path));\n        if published.is_err() {\n            let _ = std::fs::remove_file(&tmp);\n        }\n        published?;\n        Ok(path)",
+        "new": "        if let Err(err) = written {\n            let _ = std::fs::remove_file(&tmp);\n            return Err(err.into());\n        }\n        if let Err(err) = std::fs::rename(&tmp, &path) {\n            let _ = std::fs::remove_file(&tmp);\n            if !std::fs::read(&path).is_ok_and(|existing| existing == output) {\n                return Err(err.into());\n            }\n        }\n        Ok(path)",
+        "count": 1
+      },
+      {
+        "old": "    #[test]\n    fn staging_retries_collisions_without_changing_existing_files()",
+        "new": "    #[cfg(windows)]\n    #[test]\n    fn native_fidelity_cache_accepts_only_identical_concurrent_entry() {\n        use std::os::windows::fs::OpenOptionsExt;\n        struct RacingUpper {\n            cache: Cache,\n            held: std::sync::Mutex<Option<std::fs::File>>,\n            wrong: bool,\n        }\n        impl Converter for RacingUpper {\n            fn id(&self) -> &'static str { \"native.fidelity.test\" }\n            fn version(&self) -> u32 { 1 }\n            fn convert(&self, input: &[u8]) -> Result<Vec<u8>> {\n                let output = input.to_ascii_uppercase();\n                let path = self.cache.path_for(&CacheKey::new(self, input));\n                std::fs::create_dir_all(path.parent().unwrap())?;\n                std::fs::write(&path, if self.wrong { &b\"WRONG\"[..] } else { &output[..] })?;\n                *self.held.lock().unwrap() = Some(std::fs::OpenOptions::new().read(true).share_mode(1).open(path)?);\n                Ok(output)\n            }\n        }\n        for wrong in [false,true] {\n            let tmp = tempfile::tempdir().unwrap();\n            let cache = Cache::open(tmp.path().join(\"cache\")).unwrap();\n            let converter = RacingUpper { cache: cache.clone(), held: Default::default(), wrong };\n            let result = cache.get_or_convert(&converter, b\"abc\");\n            assert_eq!(result.is_err(), wrong);\n            if let Ok(path) = result { assert_eq!(std::fs::read(path).unwrap(), b\"ABC\"); }\n        }\n    }\n\n    #[test]\n    fn staging_retries_collisions_without_changing_existing_files()",
+        "count": 1
+      }
+    ]
+  },
+  "apps/victory/src/play.rs": {
+    "blob": "ae5be489b849d17fe1643c484068e10943aadd5f",
+    "changes": [
+      {
+        "old": "(\"VICTORY_TEXTURE_NO_WAIT\", \"1\"),",
+        "new": "(\"VICTORY_TEXTURE_NO_WAIT\", \"0\"),",
+        "count": 1
+      },
+      {
+        "old": "(\"VICTORY_WC_NO_BACK\", \"1\"),",
+        "new": "(\"VICTORY_WC_NO_BACK\", \"0\"),",
+        "count": 1
+      },
+      {
+        "old": "(\"VICTORY_AMBIENT\", \"0.8\"),",
+        "new": "(\"VICTORY_AMBIENT\", \"0\"),",
+        "count": 1
+      },
+      {
+        "old": "(\"VICTORY_AMBIENT_AIR\", \"1.5\"),",
+        "new": "(\"VICTORY_AMBIENT_AIR\", \"0\"),",
+        "count": 1
+      },
+      {
+        "old": "(\"VICTORY_AMBIENT_SPECULAR\", \"1\"),",
+        "new": "(\"VICTORY_AMBIENT_SPECULAR\", \"0\"),",
+        "count": 1
+      },
+      {
+        "old": "(\"VICTORY_LEAVE_OUT\", \"02384a60fda6f2d0,731a39171b568298\"),",
+        "new": "(\"VICTORY_LEAVE_OUT\", \"\"),",
+        "count": 1
+      },
+      {
+        "old": "#[arg(long, default_value = \"1440\", value_parser = RESOLUTIONS)]",
+        "new": "#[arg(long, default_value = \"4k\", value_parser = RESOLUTIONS)]",
+        "count": 1
+      },
+      {
+        "old": "#[arg(long, default_value = \"quality\", value_parser = DLSS_MODES)]",
+        "new": "#[arg(long, default_value = \"off\", value_parser = DLSS_MODES)]",
+        "count": 1
+      },
+      {
+        "old": "#[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000))]",
+        "new": "#[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=1000))]",
+        "count": 1
+      },
+      {
+        "old": "Ok(PathBuf::from(base).join(\"victory\"))",
+        "new": "Ok(PathBuf::from(base).join(\"VictoryNativeFidelity\"))",
+        "count": 1
+      },
+      {
+        "old": "const FETCH: &str = include_str!(\"../../../scripts/get-nvidia-sdks.ps1\");",
+        "new": "",
+        "count": 1
+      },
+      {
+        "old": "/// Runs the fetcher: NVIDIA's files from NVIDIA's GitHub into `to`.\nfn fetch(to: &Path) -> Result<()> {\n    std::fs::create_dir_all(to).with_context(|| format!(\"creating {}\", to.display()))?;\n    let script = to.join(\"get-nvidia-sdks.ps1\");\n    std::fs::write(&script, FETCH).with_context(|| format!(\"writing {}\", script.display()))?;\n    let status = std::process::Command::new(\"powershell.exe\")\n        .args([\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\"])\n        .arg(&script)\n        .arg(\"-To\")\n        .arg(to)\n        .status()\n        .context(\"starting Windows PowerShell\")?;\n    let _ = std::fs::remove_file(&script);\n    anyhow::ensure!(\n        status.success() && has_streamline(&to.join(\"Streamline\").join(\"bin\").join(\"x64\")),\n        \"NVIDIA's files did not arrive (see above); the title runs without DLSS and frame generation\"\n    );\n    Ok(())\n}\n\n/// `victory get-dlss`.\npub(crate) fn get_dlss() -> Result<()> {\n    let to = nvidia_home()?;\n    let _ = std::fs::remove_file(to.join(\"declined\"));\n    fetch(&to)\n}\n\n/// Asks once, at a start without NVIDIA's files, whether to fetch them.\nfn offer_dlss() {\n    let Ok(to) = nvidia_home() else { return };\n    let declined = to.join(\"declined\");\n    if declined.exists() || !std::io::stdin().is_terminal() {\n        println!(\"No NVIDIA files: running without DLSS and frame generation (`victory get-dlss` fetches them).\");\n        return;\n    }\n    println!(\"NVIDIA's DLSS and frame generation files are not on this PC yet. They are NVIDIA's own,\");\n    println!(\"under NVIDIA's licences, and come from github.com/NVIDIA-RTX/Streamline (about 70 MB, once).\");\n    print!(\"Download them now? [Y/n] \");\n    let _ = std::io::stdout().flush();\n    let mut answer = String::new();\n    let _ = std::io::stdin().read_line(&mut answer);\n    if answer.trim().to_ascii_lowercase().starts_with('n') {\n        let _ = std::fs::create_dir_all(&to);\n        let _ = std::fs::write(&declined, \"asked once; `victory get-dlss` fetches them\\r\\n\");\n        println!(\"Not downloaded. `victory get-dlss` does it later; the title runs with its own upscaling.\");\n    } else if let Err(e) = fetch(&to) {\n        println!(\"{e:#}\");\n    }\n}\n\n",
+        "new": "/// External runtime downloads are deliberately unavailable.\npub(crate) fn get_dlss() -> Result<()> {\n    anyhow::bail!(\"External downloads are disabled in this independent build\")\n}\n\nfn offer_dlss() {\n    println!(\"External downloads disabled; using the title's own upscaler.\");\n}\n\n",
+        "count": 1
+      },
+      {
+        "old": "let streamline = streamline_dir(&here);",
+        "new": "let streamline: Option<PathBuf> = None; // AMD: title-native upscaling.",
+        "count": 1
+      },
+      {
+        "old": "    #[test]\n    fn stamps_are_dates()",
+        "new": "    #[test]\n    fn native_fidelity_no_deliberate_effect_omission() {\n        let mut o = options();\n        o.series_s = true; o.res = \"4k\".into(); o.dlss = \"off\".into(); o.fps = 30;\n        let (s, series_s) = settings(&o, &[], None);\n        assert!(series_s);\n        for k in [\"VICTORY_BVH_BUILDER\",\"VICTORY_WATER_LIGHT\",\"VICTORY_PIPELINE_BOOK\"] {\n            assert_eq!(s.get(k).map(String::as_str), Some(\"1\"));\n        }\n        for k in [\"VICTORY_TEXTURE_NO_WAIT\",\"VICTORY_WC_NO_BACK\",\"VICTORY_AMBIENT\"] {\n            assert_eq!(s.get(k).map(String::as_str), Some(\"0\"));\n        }\n        assert_eq!(s.get(\"VICTORY_LEAVE_OUT\").map(String::as_str), Some(\"\"));\n        for k in [\"VICTORY_NATIVE_1440P\",\"VICTORY_RENDER_1080P\",\"VICTORY_DLSS\",\"VICTORY_FRAMEGEN\"] {\n            assert!(!s.contains_key(k), \"{k}\");\n        }\n    }\n\n    #[test]\n    fn stamps_are_dates()",
+        "count": 1
+      }
+    ]
+  },
+  "apps/victory/src/main.rs": {
+    "blob": "b55ba1120fb58979496166bc10c3b08208506c8b",
+    "changes": [
+      {
+        "old": "Cli::parse_from([\"victory\", \"play\"])",
+        "new": "Cli::parse_from([\"victory\", \"play\", \"--series-s\", \"--no-framegen-ready\"])",
+        "count": 1
+      }
+    ]
+  },
+  "crates/victory-core/src/config.rs": {
+    "blob": "eb2d85e2b6f2050c3b284dac23857a06b696675c",
+    "changes": [
+      {
+        "old": "Ok(base.join(\"victory\").join(name))",
+        "new": "Ok(base.join(\"VictoryNativeFidelity\").join(name))",
+        "count": 1
+      }
+    ]
+  }
+}
